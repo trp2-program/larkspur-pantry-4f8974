@@ -1,0 +1,50 @@
+{
+ "intents": [
+  {
+   "name": "cancel",
+   "when": "the customer asks to cancel their subscription"
+  },
+  {
+   "name": "pause",
+   "when": "the customer asks to pause their subscription until a week"
+  },
+  {
+   "name": "skip",
+   "when": "the customer asks to skip a box for a week"
+  },
+  {
+   "name": "swap",
+   "when": "the customer asks to swap a meal in their next box"
+  },
+  {
+   "name": "change_address",
+   "when": "the customer asks to change the delivery address of an order"
+  },
+  {
+   "name": "merge_ticket",
+   "when": "the customer submits a second ticket about the same box (R32)"
+  },
+  {
+   "name": "approval",
+   "when": "a refund of \u20ac300.00 or more (R16) or an office-order refund or change (R29) needs a team-chat approval request"
+  }
+ ],
+ "details": [
+  {
+   "name": "address",
+   "when": "the delivery address the customer names for orders_update_address, in full as the customer gives it"
+  },
+  {
+   "name": "meal",
+   "when": "the meal the customer names for subscription_swap, as the meal they choose to swap in"
+  },
+  {
+   "name": "until_week",
+   "when": "the week the customer names for subscription_pause to pause until; a length of time, such as for three weeks, counts too"
+  },
+  {
+   "name": "week",
+   "when": "the week the customer names for subscription_skip to skip a box in; a length of time, such as for three weeks, counts too"
+  }
+ ]
+}
