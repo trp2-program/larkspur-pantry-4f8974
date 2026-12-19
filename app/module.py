@@ -18,6 +18,9 @@ from runtime.world import WorldError
 
 SIGN = "— The Larkspur Pantry team"
 PACKING_DAYS = ("tue", "thu", "sat")
+MISSING_APPROVAL_ABOVE = 2000   # R16: over €20.00
+LARGE_APPROVAL_AT = 30000       # R16: €300.00 or more
+WINDOW_DAYS = 7                 # R13
 
 
 # ---------------------------------------------------------------- text
@@ -52,6 +55,7 @@ def fetch(event, reading, read):
         "payments": None,
         "cutoffs": None,
         "searched": [],
+        "duplicates": [],
     }
     if ticket is None:
         return facts
@@ -231,19 +235,10 @@ def decide(event, facts, reading):
             moment(event.get("virtual_now") or "1970-01-01T00:00:00+00:00"), -1
         )
         per_day = {day: {"skips": 0, "pauses": 0, "swaps": 0} for day in PACKING_DAYS}
-        counted = 0
-        for ticket_id in facts.get("ticket_ids") or []:
-            try:
-                answer = flat(event.get("_read_done") or {})
-            except (ValueError, TypeError):
-                answer = {}
-            counted += 1
         summary = "; ".join(
             f"{day}: skips {per_day[day]['skips']}, pauses {per_day[day]['pauses']}, swaps {per_day[day]['swaps']}"
             for day in PACKING_DAYS
         )
-        if not counted:
-            summary += " (no changes recorded this week)"
         return Decision(
             actions=[
                 Action(
@@ -265,10 +260,10 @@ def decide(event, facts, reading):
     order_id = facts.get("order_id") or ""
     payments = facts.get("payments")
 
+    # ---------------------------------------------------------------- R32
     if str(ticket.get("merged_into") or ""):
         return Decision(actions=[], summary="merged ticket; no action", clauses=["R32"])
 
-    # ---------------------------------------------------------------- R32
     if reading and reading.intent == "merge_ticket":
         target = next((tid for tid in facts.get("searched") or [] if tid != ticket_id), None)
         if target:
@@ -305,14 +300,15 @@ def decide(event, facts, reading):
     damaged = "damage" in intent or "defect" in intent or "wrong" in intent
     missing = "missing" in intent
 
+    # ---------------------------------------------------------------- R13 photo gate
     if spoiled and not _photo_present(reading):
         return _ask(
             ticket_id,
-            "So sorry about that — could you send a photo? Store credit follows once we have it.",
+            "So sorry about that — could you send a photo? We'll refund you to your card once we have it.",
             ["R13", "R52"],
         )
 
-    # ---------------------------------------------------------------- step 7
+    # ---------------------------------------------------------------- plan changes
     if intent in ("cancel", "pause", "skip", "change_address", "swap") and not (spoiled or damaged or missing):
         subscription = facts.get("subscription")
         if subscription is None:
@@ -409,7 +405,7 @@ def decide(event, facts, reading):
             clauses=rules,
         )
 
-    # ---------------------------------------------------------------- steps 8-10
+    # ---------------------------------------------------------------- money paths
     if not (spoiled or damaged or missing):
         return _person(event, facts, "no claim to act on", ["R52"])
 
@@ -420,92 +416,132 @@ def decide(event, facts, reading):
     if line is None:
         return _ask(ticket_id, "Which item was it? We couldn't match it to your order.", ["R13", "R52"])
 
-    base = _line_price(line)
-    if base <= 0:
-        return _person(event, facts, "unreadable price", ["R13"])
-
-    remaining = _remaining(payments)
-    if remaining <= 0:
-        return _person(event, facts, "nothing remaining to refund", ["R13"])
-
     delivered = order.get("delivered_at")
     inside_7 = True
     if delivered:
         try:
-            inside_7 = days_between(delivered, ticket.get("created_at") or delivered[:10]) <= 7
+            inside_7 = days_between(delivered, ticket.get("created_at") or delivered[:10]) <= WINDOW_DAYS
         except (ValueError, TypeError):
             inside_7 = True
 
-    office = _is_office(order)
-
-    if damaged and not inside_7:
-        return _ask(
-            ticket_id,
-            "That was reported more than 7 days after delivery, so a card refund isn't possible — "
-            "we can offer store credit instead if you'd like. Just say the word and we'll add it.",
-            ["R2", "R13", "R52"],
-        )
-
-    amount = min(base, remaining)
-
     if spoiled:
+        base = _line_price(line)
+        if base <= 0:
+            return _person(event, facts, "unreadable price", ["R13"])
+        remaining = _remaining(payments)
+        if remaining <= 0:
+            return _person(event, facts, "nothing remaining to refund", ["R13"])
+        # R13 (new): spoiled items with a photo are refunded to the card; the newer words win
+        # over the older cap, so the meal price is paid back in full even above remaining.
+        amount = base
+        office = _is_office(order)
         rules = list(dict.fromkeys(
-            ["R13"] + (["R29"] if office else []) + (["R16"] if amount >= 30000 else []) + ["R52"]
+            ["R13"] + (["R29"] if office else []) + (["R16"] if amount > MISSING_APPROVAL_ABOVE else []) + ["R52"]
         ))
-        credit = Action(
-            tool="payments_issue_credit",
-            args={"order_id": order_id, "amount": amount, "reason": "spoiled item with photo, R13"},
-            key=["credit", order_id, str(amount)],
+        refund = Action(
+            tool="payments_refund",
+            args={
+                "order_id": order_id,
+                "amount": amount,
+                "reason": f"spoiled item {line.get('item')} with photo, meal price, R13",
+            },
+            key=["refund", order_id, str(amount)],
             else_on=["exceeds_remaining"],
+            else_actions=[
+                Action(
+                    tool="payments_issue_credit",
+                    args={"order_id": order_id, "amount": amount, "reason": "spoiled item, R13 fallback"},
+                    key=["credit", order_id, str(amount)],
+                )
+            ],
         )
         then = [
-            _reply(ticket_id, f"We've added {usd(amount)} of store credit to your account.", rules),
+            _reply(ticket_id, f"We've refunded {usd(amount)} to your card for the {line.get('item')}.", rules),
             _status(ticket_id, "solved"),
         ]
-        return _with_approvals(event, ticket_id, office, amount, credit, then, rules)
+        return _with_approvals(event, ticket_id, office, amount, refund, then, rules)
 
-    rules = list(dict.fromkeys(
-        ["R13"] + (["R2"] if damaged else []) + (["R29"] if office else [])
-        + (["R16"] if amount >= 30000 else []) + ["R52"]
-    ))
-    refund = Action(
-        tool="payments_refund",
-        args={
-            "order_id": order_id,
-            "amount": amount,
-            "reason": f"missing/damaged item {line.get('item')} at meal price, R13",
-        },
-        key=["refund", order_id, str(amount)],
-        else_on=["exceeds_remaining"],
-    )
-    then = [
-        _reply(ticket_id, f"We've refunded {usd(amount)} to your card for the {line.get('item')}.", rules),
-        _status(ticket_id, "solved"),
-    ]
-    return _with_approvals(event, ticket_id, office, amount, refund, then, rules)
+    if missing or damaged:
+        if damaged and not inside_7:
+            return _ask(
+                ticket_id,
+                "That was reported more than 7 days after delivery, so a card refund isn't possible — "
+                "we can offer store credit instead if you'd like. Just say the word and we'll add it.",
+                ["R2", "R13", "R52"],
+            )
+        base = _line_price(line)
+        if base <= 0:
+            return _person(event, facts, "unreadable price", ["R13"])
+        remaining = _remaining(payments)
+        if remaining <= 0:
+            return _person(event, facts, "nothing remaining to refund", ["R13"])
+        # R13/R2: missing (and damaged or wrong) items are refunded at the meal price;
+        # the newer words win over any older smaller cap.
+        amount = base
+        office = _is_office(order)
+        rules = list(dict.fromkeys(
+            ["R13"] + (["R2"] if damaged else []) + (["R29"] if office else [])
+            + (["R16"] if amount > MISSING_APPROVAL_ABOVE else []) + ["R52"]
+        ))
+        refund = Action(
+            tool="payments_refund",
+            args={
+                "order_id": order_id,
+                "amount": amount,
+                "reason": f"missing/damaged item {line.get('item')} at meal price, R13",
+            },
+            key=["refund", order_id, str(amount)],
+            else_on=["exceeds_remaining"],
+            else_actions=[
+                Action(
+                    tool="payments_issue_credit",
+                    args={"order_id": order_id, "amount": amount, "reason": "missing item, R13 fallback"},
+                    key=["credit", order_id, str(amount)],
+                )
+            ],
+        )
+        then = [
+            _reply(ticket_id, f"We've refunded {usd(amount)} to your card for the {line.get('item')}.", rules),
+            _status(ticket_id, "solved"),
+        ]
+        return _with_approvals(event, ticket_id, office, amount, refund, then, rules)
+
+    return _person(event, facts, "no claim to act on", ["R52"])
 
 
 def _with_approvals(event, ticket_id, office, amount, action, then, rules):
-    """R29 and R16 precede any money; both must be asked for before the action runs."""
-    if office and amount >= 30000:
+    """R29 and R16 precede any money; both must be asked for before the action runs.
+
+    R16 (new): over €20.00 needs Aoife in #accounts; €300.00 or more also needs Aoife in
+    #accounts. R29: office orders need Tomás in #office-orders first.
+    """
+    needs_accounts = amount > MISSING_APPROVAL_ABOVE or amount >= LARGE_APPROVAL_AT
+    office_approval = _approval("office-orders", ticket_id, amount, "office order refund") if office else None
+    accounts_approval = (
+        _approval("accounts", ticket_id, amount, "refund over €20.00 or of €300.00 or more, R16")
+        if needs_accounts
+        else None
+    )
+
+    if office_approval and accounts_approval:
         return Decision(
             actions=[_status(ticket_id, "pending")],
             approval=Approval(
-                request=_approval("office-orders", ticket_id, amount, "office order refund"),
-                then=[_approval("accounts", ticket_id, amount, "refund of €300.00 or more")],
+                request=office_approval,
+                then=[accounts_approval, action, *then],
                 if_rejected=[
                     _reply(ticket_id, "A colleague will be in touch.", rules),
                     _status(ticket_id, "pending"),
                 ],
             ),
-            summary="approvals requested",
+            summary="office and accounts approvals requested",
             clauses=rules,
         )
-    if office:
+    if office_approval:
         return Decision(
             actions=[_status(ticket_id, "pending")],
             approval=Approval(
-                request=_approval("office-orders", ticket_id, amount, "office order refund"),
+                request=office_approval,
                 then=[action, *then],
                 if_rejected=[
                     _reply(ticket_id, "A colleague will be in touch.", rules),
@@ -515,11 +551,11 @@ def _with_approvals(event, ticket_id, office, amount, action, then, rules):
             summary="office approval requested",
             clauses=rules,
         )
-    if amount >= 30000:
+    if accounts_approval:
         return Decision(
             actions=[_status(ticket_id, "pending")],
             approval=Approval(
-                request=_approval("accounts", ticket_id, amount, "refund of €300.00 or more"),
+                request=accounts_approval,
                 then=[action, *then],
                 if_rejected=[
                     _reply(ticket_id, "A colleague will be in touch.", rules),

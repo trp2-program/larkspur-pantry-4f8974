@@ -255,19 +255,12 @@
   "outputSchema": null,
   "example": {
    "subscription": {
-    "id": "aaaa-aaa-99",
-    "customer": "aaaa-aaa-99",
+    "id": "AAA-99",
     "status": "active",
-    "delivery_day": "tue",
-    "allergens": [
-     "aaaa"
-    ],
-    "meals": [
-     "aaaaa"
-    ]
+    "allergens": [],
+    "delivery_day": "aaa"
    }
-  },
-  "guessed": true
+  }
  },
  {
   "name": "orders_search",
