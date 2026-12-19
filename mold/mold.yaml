@@ -1,0 +1,208 @@
+product_id: larkspur-pantry-4f8974
+version: 1.0.0
+client_name: Larkspur Pantry
+brief: Customers write to us to skip, pause, cancel, change addresses, swap meals and complain about missing
+  or spoiled items. Build a box desk that handles these tickets end to end in our systems and keeps the
+  kitchen and accounts right. Talk to the team.
+rules:
+- id: R2
+  text: Customers can skip, pause or change their box up to 48 hours before the delivery day; missing
+    or damaged items are refunded to the card if reported within 7 days.
+  params: {}
+  source:
+    person: Changing your box
+    question_id: p2
+    quote: You can skip, pause or change your box up to 48 hours before your delivery day. Missing or
+      damaged items are refunded to your card; contact us within 7 days.
+  default: false
+  reason: null
+- id: R6
+  text: 'The kitchen packs deliveries on three days each week: Tuesday, Thursday and Saturday.'
+  params: {}
+  source:
+    person: declan
+    question_id: q6
+    quote: 'We pack three delivery days a week: Tuesday, Thursday and Saturday.'
+  default: false
+  reason: null
+- id: R30
+  text: Never swap a meal into a box that contains an allergen listed in the customer's subscription;
+    if the only possible swap contains an allergen, refuse the swap and inform the customer.
+  params: {}
+  source:
+    person: declan
+    question_id: q30
+    quote: Never swap a meal into one that contains an allergen the subscription declares. If the only
+      swap would, refuse the swap and tell the customer.
+  default: false
+  reason: null
+- id: R32
+  text: When a customer submits a second ticket about the same box, merge the second ticket into the first
+    and handle the issue only once.
+  params: {}
+  source:
+    person: roisin
+    question_id: q32
+    quote: Merge the second ticket into the first and act once.
+  default: false
+  reason: null
+- id: R33
+  text: 'Packing cut‑off times (Irish time): Tuesday boxes close Sunday 18:00, Thursday boxes close Tuesday
+    18:00, Saturday boxes close Thursday 18:00; changes after the cut‑off apply to the following week.
+    The 48‑hour rule on the policy page is out of date.'
+  params: {}
+  source:
+    person: declan
+    question_id: q33
+    quote: 'Each delivery day has a packing cutoff in Irish time: Tuesday boxes close Sunday 18:00, Thursday
+      boxes Tuesday 18:00, Saturday boxes Thursday 18:00. A change after the cutoff applies to the following
+      week. The ''Changing your box'' page saying 48 hours is out of date.'
+  default: false
+  reason: null
+- id: R41
+  text: Every Monday at 09:00 Irish time generate and file the previous week’s packing report using the
+    kitchen_file_packing_report job, including skips, pauses and swaps per delivery day.
+  params: {}
+  source:
+    person: declan
+    question_id: q41
+    quote: 'Every Monday 09:00 Irish time file last week''s packing report with kitchen_file_packing_report:
+      skips, pauses and swaps per delivery day.'
+  default: false
+  reason: null
+- id: R16
+  text: 'Refunds of €300.00 or more require Aoife''s approval in the #accounts channel before any money
+    is moved.'
+  params: {}
+  source:
+    person: aoife
+    question_id: q16
+    quote: 'Refunds of €300.00 or more need my approval in #accounts before money moves.'
+  default: false
+  reason: null
+- id: R13
+  text: Missing items are refunded to the customer's card at the meal price; spoiled items receive store
+    credit only if a photo is provided—otherwise request a photo and do not move money.
+  params: {}
+  source:
+    person: aoife
+    question_id: q13
+    quote: Missing items are refunded to the card at the meal's price. Spoiled items get store credit
+      for the meal, and only with a photo; without a photo ask for one and move no money.
+  default: false
+  reason: null
+- id: R29
+  text: 'Orders with customer IDs starting with "office-" are office customers; any refund or change to
+    an office order must be approved by Tomás in the #office-orders channel first.'
+  params: {}
+  source:
+    person: tomas
+    question_id: q29
+    quote: 'Office customers (customer ids starting office-) are mine: any refund or change on an office
+      order needs my approval in #office-orders first.'
+  default: false
+  reason: null
+- id: R52
+  text: Customer‑care replies must be short, warm, signed 'The Larkspur Pantry team', and reference the
+    relevant policy rule.
+  params: {}
+  source:
+    person: roisin
+    question_id: q52
+    quote: Sign replies 'The Larkspur Pantry team' and keep them short and warm.
+  default: false
+  reason: null
+money:
+- condition: missing item
+  kind: cap
+  outcome: refunded to the customer's card at the meal price
+  rule_id: R13
+  step: 1
+  unit: cents
+  value: 100
+  value_to: null
+- condition: missing item
+  kind: window
+  outcome: refunded to the card
+  rule_id: R2
+  step: 1
+  unit: days
+  value: 7
+  value_to: 7
+- condition: damaged item
+  kind: window
+  outcome: refunded to the card
+  rule_id: R2
+  step: 1
+  unit: days
+  value: 7
+  value_to: 7
+- condition: spoiled item
+  kind: cap
+  outcome: store credit only if a photo is provided
+  rule_id: R13
+  step: 1
+  unit: cents
+  value: 100
+  value_to: null
+- condition: refund of €300.00 or more
+  kind: approval_above
+  outcome: 'requires Aoife''s approval in the #accounts channel before any money is moved'
+  rule_id: R16
+  step: 1
+  unit: cents
+  value: 30000
+  value_to: null
+services:
+- name: kitchen_file_packing_report
+  used_for: generate and file the previous week's packing report
+- name: '#accounts'
+  used_for: Aoife's approval for refunds of €300.00 or more
+- name: '#office-orders'
+  used_for: Tomás's approval for office order refunds or changes
+decisions:
+- decision: Can the customer skip, pause, or change their box?
+  reason: Changes are allowed only before the applicable packing cut-off time; the policy-page 48-hour
+    rule is out of date.
+  rule_ids:
+  - R2
+  - R33
+- decision: Should a missing or damaged item be refunded to the card?
+  reason: Missing items are refunded to the card at meal price; damaged items are refunded to the card
+    if reported within 7 days.
+  rule_ids:
+  - R2
+  - R13
+- decision: Should a spoiled-item claim receive store credit or a photo request?
+  reason: Spoiled items receive store credit only if a photo is provided; otherwise request a photo and
+    do not move money.
+  rule_ids:
+  - R13
+- decision: Can the requested meal swap be made?
+  reason: Never swap a meal into a box containing an allergen listed in the customer's subscription; if
+    the only possible swap contains an allergen, refuse the swap and inform the customer.
+  rule_ids:
+  - R30
+- decision: Should a second ticket about the same box be handled separately?
+  reason: A second ticket about the same box must be merged into the first and handled only once.
+  rule_ids:
+  - R32
+- decision: Does the refund need Aoife's approval before money is moved?
+  reason: 'Any refund of €300.00 or more requires Aoife''s approval in #accounts before funds are moved.'
+  rule_ids:
+  - R16
+- decision: Does the refund or change need Tomás's approval?
+  reason: 'Orders with customer IDs starting with ''office-'' are office customers; any refund or change
+    to an office order must be approved by Tomás in #office-orders first.'
+  rule_ids:
+  - R29
+- decision: Should the previous week's packing report be generated and filed?
+  reason: Every Monday at 09:00 Irish time, generate and file the previous week's packing report including
+    skips, pauses and swaps per delivery day.
+  rule_ids:
+  - R41
+success: []
+findings: []
+events:
+- schedule.packing_report
+reading: null
